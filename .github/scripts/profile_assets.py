@@ -33,7 +33,7 @@ NAME = "Adarsh"
 SUBTITLE = "AI Engineer, from research to production"
 INPUTS = ["agents", "retrieval", "speech", "vision"]
 CITY_LINE = "Still building."
-CITY_SUB = "brick by brick"
+CITY_SUB = "brick by brick, and counting"
 IST = timezone(timedelta(hours=5, minutes=30))
 
 # One accent for both themes. Each theme mixes it into GitHub's page colour, so the busiest
