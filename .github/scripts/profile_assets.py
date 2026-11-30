@@ -167,8 +167,6 @@ def forward(c):
         f'<text x="40" y="104" font-family="{SERIF}" font-size="66" fill="{c["ink"]}" letter-spacing="-.5">{escape(NAME)}</text>'
         f'<text x="41" y="132" font-family="{SERIF}" font-style="italic" font-size="18" fill="{c["ink"]}" '
         f'opacity=".85">{escape(SUBTITLE)}</text>'
-        f'<g class="mono" font-size="10.5" fill="{c["soft"]}"><text x="41" y="240">forward pass · 4 → 6 → 6 → 1</text>'
-        f'<text x="41" y="257">inputs: what he builds · output: where it goes</text></g>'
     )
 
     css = [SERIF_FONTS]
@@ -259,8 +257,7 @@ def city(c, days):
         return " ".join(f"{f1(x + px)},{f1(y + py - lift)}" for (px, py), lift in corners)
 
     cells = sorted(((i // 7, i % 7, v) for i, v in enumerate(days)), key=lambda t: (t[0] + t[1], t[1]))
-    peak_index = days.index(peak_day) if peak_day else -1
-    out, peak_at = [], None
+    out = []
     for wk, d, v in cells:
         x, y = ox + wk * U[0] + d * V[0], oy + wk * U[1] + d * V[1]
         if not v:
@@ -269,8 +266,6 @@ def city(c, days):
             continue
         hgt = v * hk
         col = c["ramp"][min(3, level(v) - 1)]
-        if wk * 7 + d == peak_index:
-            peak_at = (x + UV[0] / 2, y + UV[1] / 2 - hgt)
         top = face(x, y, [(p, hgt) for p in (O, U, UV, V)])
         tower = (f'<polygon points="{face(x, y, [(V, 0), (UV, 0), (UV, hgt), (V, hgt)])}" fill="{shade(col, .82)}"/>'
                  f'<polygon points="{face(x, y, [(U, 0), (UV, 0), (UV, hgt), (U, hgt)])}" fill="{shade(col, .66)}"/>'
@@ -280,25 +275,17 @@ def city(c, days):
         delay = 0.56 + wk / 52 * 5.6  # the city rises week by week, from the back
         out.append(f'<g class="tw" style="transform-origin:{f1(x)}px {f1(y + UV[1])}px;animation-delay:{delay:.2f}s">{tower}</g>')
 
-    mark = ""
-    if peak_at:
-        px, py = peak_at
-        mark = (f'<g class="pk"><path d="M{f1(px)} {f1(py - 4)}V{f1(py - 34)}" stroke="{c["acc"]}"/>'
-                f'<circle cx="{f1(px)}" cy="{f1(py - 40)}" r="5" fill="{c["bg"]}" stroke="{c["acc"]}" stroke-width="1.6"/>'
-                f'<text x="{f1(px + 11)}" y="{f1(py - 36)}" font-family="{SERIF}" font-style="italic" font-size="16" '
-                f'fill="{c["ink"]}">busiest day</text></g>')
     body = (
-        "".join(out) + mark
+        "".join(out)
         + f'<text x="40" y="104" font-family="{SERIF}" font-size="60" fill="{c["ink"]}" letter-spacing="-.5">{escape(CITY_LINE)}</text>'
         + f'<text x="41" y="132" font-family="{SERIF}" font-style="italic" font-size="18" fill="{c["ink"]}" '
           f'opacity=".85">{escape(CITY_SUB)}</text>'
-        + f'<g class="mono" font-size="10.5" fill="{c["soft"]}"><text x="41" y="240">one tower per day · height = commits</text>'
-          f'<text x="41" y="257">{total} commits in 52 weeks · busiest week {peak_week}</text></g>'
+        + f'<g class="mono" font-size="10.5" fill="{c["soft"]}"><text x="41" y="166">{total} commits in 52 weeks · busiest week {peak_week}</text></g>'
     )
     css = (SERIF_FONTS
            + ".tw{animation:rise .9s cubic-bezier(.2,.8,.3,1) both}@keyframes rise{from{transform:scaleY(.02)}}"
            + f".fl{{animation:fl {BEAT}s linear infinite}}@keyframes fl{{0%,100%{{opacity:0}}2%{{opacity:1}}8%{{opacity:0}}}}"
-           + ".pk{animation:pk .6s 6.2s both}@keyframes pk{from{opacity:0}}" + REDUCED)
+           + REDUCED)
     label = (f"{CITY_LINE} The last 52 weeks of commits as an isometric city, one tower per day: "
              f"{total} commits, {peak_week} in the busiest week.")
     return svg(w, h, label, body, css)
