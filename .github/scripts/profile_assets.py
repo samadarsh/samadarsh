@@ -154,7 +154,7 @@ def forward(c):
             nodes.append(f'<circle class="n{k}" cx="{x}" cy="{f1(y)}" r="{12 if out else 7}" fill="{c["bg"]}" '
                          f'stroke="{c["acc"] if out else c["ink"]}" stroke-width="{2 if out else 1.4}"/>')
             if k == 0:
-                nodes.append(f'<text class="mono" x="{x - 14}" y="{f1(y + 4)}" text-anchor="end" font-size="11" '
+                nodes.append(f'<text class="mono" x="{x - 14}" y="{f1(y + 5)}" text-anchor="end" font-size="14" '
                              f'fill="{c["ink"]}">{INPUTS[i]}</text>')
     ox, oy = layers[3][0]
     drop_d = f"M{ox} {oy + 40}L{ox} {h}"
@@ -164,9 +164,9 @@ def forward(c):
     body = (
         f'<g fill="none">{"".join(edges)}{"".join(pulses)}{drop}</g>{"".join(nodes)}'
         f'<text x="{ox}" y="{oy + 32}" text-anchor="middle" font-family="{SERIF}" font-style="italic" '
-        f'font-size="17" fill="{c["ink"]}">production</text>'
+        f'font-size="20" fill="{c["ink"]}">production</text>'
         f'<text x="40" y="104" font-family="{SERIF}" font-size="66" fill="{c["ink"]}" letter-spacing="-.5">{escape(NAME)}</text>'
-        f'<text x="41" y="132" font-family="{SERIF}" font-style="italic" font-size="18" fill="{c["ink"]}" '
+        f'<text x="41" y="136" font-family="{SERIF}" font-style="italic" font-size="21" fill="{c["ink"]}" '
         f'opacity=".85">{escape(SUBTITLE)}</text>'
     )
 
@@ -279,9 +279,9 @@ def city(c, days):
     body = (
         "".join(out)
         + f'<text x="40" y="104" font-family="{SERIF}" font-size="60" fill="{c["ink"]}" letter-spacing="-.5">{escape(CITY_LINE)}</text>'
-        + f'<text x="41" y="132" font-family="{SERIF}" font-style="italic" font-size="18" fill="{c["ink"]}" '
+        + f'<text x="41" y="136" font-family="{SERIF}" font-style="italic" font-size="21" fill="{c["ink"]}" '
           f'opacity=".85">{escape(CITY_SUB)}</text>'
-        + f'<g class="mono" font-size="10.5" fill="{c["soft"]}"><text x="41" y="166">{total} commits in 52 weeks · busiest week {peak_week}</text></g>'
+        + f'<g class="mono" font-size="14" fill="{c["soft"]}"><text x="41" y="176">{total} commits in 52 weeks · busiest week {peak_week}</text></g>'
     )
     css = (SERIF_FONTS
            + ".tw{animation:rise .9s cubic-bezier(.2,.8,.3,1) both}@keyframes rise{from{transform:scaleY(.02)}}"
