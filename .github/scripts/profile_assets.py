@@ -18,6 +18,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -32,7 +33,7 @@ NAME = "Adarsh"
 SUBTITLE = "AI Engineer, from research to production"
 INPUTS = ["agents", "retrieval", "speech", "vision"]
 CITY_LINE = "Still building."
-CITY_SUB = "what reached production, one day at a time"
+CITY_SUB = "brick by brick"
 IST = timezone(timedelta(hours=5, minutes=30))
 
 # One accent for both themes. Each theme mixes it into GitHub's page colour, so the busiest
@@ -299,26 +300,38 @@ def first_week(now):
     return (now - timedelta(days=(now.weekday() + 1) % 7, weeks=51)).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+def paged(path, limit=10):
+    """Every item from a paginated list endpoint (up to `limit` pages of 100)."""
+    items = []
+    for page in range(1, limit + 1):
+        batch = api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}") or []
+        items += batch
+        if len(batch) < 100:
+            break
+    return items
+
+
 def collect_days():
-    """The user's own commits per day on each default branch over the last 52 weeks (364 days,
-    weeks starting Sunday, UTC), across their public, non-fork repositories."""
+    """The user's own commits per day over the last 52 weeks (364 days, weeks starting Sunday,
+    UTC), across every branch of their public, non-fork repositories. A commit on several
+    branches is counted once."""
     first = first_week(datetime.now(timezone.utc))
     since = first.strftime("%Y-%m-%dT%H:%M:%SZ")
     days = [0] * 364
+    seen = set()
 
-    repos = [r for r in api(f"/users/{USER}/repos?type=owner&per_page=100") or [] if not r["fork"]]
+    repos = [r for r in paged(f"/users/{USER}/repos?type=owner") if not r["fork"] and r["size"]]
     for repo in repos:
-        if not repo["size"]:
-            continue
-        for page in range(1, 11):
-            commits = api(f"/repos/{repo['full_name']}/commits?author={USER}&since={since}&per_page=100&page={page}")
-            for item in commits:
+        for branch in paged(f"/repos/{repo['full_name']}/branches"):
+            ref = urllib.parse.quote(branch["name"], safe="")
+            for item in paged(f"/repos/{repo['full_name']}/commits?sha={ref}&author={USER}&since={since}"):
+                if item["sha"] in seen:
+                    continue
+                seen.add(item["sha"])
                 date = datetime.fromisoformat(item["commit"]["author"]["date"].replace("Z", "+00:00"))
                 index = (date - first).days
                 if 0 <= index < 364:
                     days[index] += 1
-            if len(commits) < 100:
-                break
     return days
 
 
