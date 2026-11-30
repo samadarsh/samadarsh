@@ -1,17 +1,20 @@
-"""Render the profile README images as SVGs:
+"""Render the profile README images as SVGs, in a light and a dark version each:
 
-- sky.svg: the sky over Chennai at build time (sun or moon, stars, the Bay of Bengal).
-  Sunrise and sunset are calculated for Chennai's coordinates, so no weather API is needed.
-- print.svg / print-dark.svg: a daily generative print of concentric rings shaped by the
-  user's weekly commits over the last 52 weeks, numbered by the day of the year.
-- hz-*.svg: the Portfolio, LinkedIn and Email links on a hairline horizon, light and dark.
+- forward.svg: the header. A small neural network whose inputs are the four areas of work
+  (agents, retrieval, speech, vision) and whose one output is "production". Signals pulse
+  through it layer by layer, on a 5-second beat.
+- hz-*.svg: the Portfolio, LinkedIn and Email links on a teal hairline with node dots, like
+  one more layer of the network.
+- city.svg: "Still building." The last 52 weeks of commits as an isometric city, one tower
+  per day, height set by that day's commits. Towers rise once, then a few light up on each
+  beat, as if the pulse from the header just arrived.
 
-Stats come from the GitHub REST API. Only the Python standard library is used.
+All three share one teal, mixed into GitHub's own page colour for each theme, so the profile
+reads as one page. Stats come from the GitHub REST API. Only the standard library is used.
 """
 
 import base64
 import json
-import math
 import os
 import sys
 import urllib.error
@@ -27,17 +30,22 @@ FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 
 NAME = "Adarsh"
 SUBTITLE = "AI Engineer, from research to production"
-CITY = "Chennai"
-LAT, LON = 13.0827, 80.2707
+INPUTS = ["agents", "retrieval", "speech", "vision"]
+CITY_LINE = "Still building."
+CITY_SUB = "what reached production, one day at a time"
 IST = timezone(timedelta(hours=5, minutes=30))
-# The name and subtitle block in the sky image: the sun and moon stay out of it.
-TEXT_RIGHT, TEXT_BOTTOM = 400, 130
-PRINT_LINE = "Still growing."
 
+# One accent for both themes. Each theme mixes it into GitHub's page colour, so the busiest
+# tower, the pulses and the output node are the same teal in light and dark.
+ACCENT = (26, 168, 134)
+HOT = "#5fe8c2"
 THEMES = {
-    "light": {"paper": "#faf8f3", "border": "#d0d7de", "ink": "#1f2328", "muted": "#59636e", "accent": "#bc4c00"},
-    "dark": {"paper": "#161b22", "border": "#30363d", "ink": "#e6edf3", "muted": "#9198a1", "accent": "#f0883e"},
+    "light": {"bg": "#ffffff", "ink": "#1f2328", "soft": "#656d76", "edge": "#b4bcc6", "empty": "#eef1f3",
+              "steps": (.3, .5, .72, 1)},
+    "dark": {"bg": "#0d1117", "ink": "#e6edf3", "soft": "#7d8590", "edge": "#3d444d", "empty": "#1b222c",
+             "steps": (.42, .6, .8, 1)},
 }
+BEAT = 5  # seconds; the header's pulse and the city's flashes share it
 MONO = "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace"
 SERIF = "'Instrument Serif', Georgia, 'Times New Roman', serif"
 REDUCED = "@media (prefers-reduced-motion:reduce){*{animation:none!important}}"
@@ -75,10 +83,11 @@ def font_face(family, file, style):
 
 SERIF_FONTS = (font_face("Instrument Serif", "InstrumentSerif-Regular.woff", "normal")
                + font_face("Instrument Serif", "InstrumentSerif-Italic.woff", "italic"))
+SERIF_ITALIC = font_face("Instrument Serif", "InstrumentSerif-Italic.woff", "italic")
 
 
 def rng(seed):
-    """Small deterministic generator, so a given day or hour always draws the same picture."""
+    """Small deterministic generator, so the same data always draws the same picture."""
     state = seed & 0xFFFFFFFF
 
     def next_value():
@@ -89,27 +98,6 @@ def rng(seed):
     return next_value
 
 
-def sun_times(day):
-    """Sunrise and sunset in IST hours for Chennai (NOAA approximation, good to a minute or two)."""
-    n = day.timetuple().tm_yday
-    g = 2 * math.pi / 365 * (n - 1)
-    eq = 229.18 * (0.000075 + 0.001868 * math.cos(g) - 0.032077 * math.sin(g)
-                   - 0.014615 * math.cos(2 * g) - 0.040849 * math.sin(2 * g))
-    dec = (0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g) - 0.006758 * math.cos(2 * g)
-           + 0.000907 * math.sin(2 * g) - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g))
-    lat = math.radians(LAT)
-    ha = math.degrees(math.acos(math.cos(math.radians(90.833)) / (math.cos(lat) * math.cos(dec))
-                                - math.tan(lat) * math.tan(dec)))
-    rise = (720 - 4 * (LON + ha) - eq + 330) / 60
-    set_ = (720 - 4 * (LON - ha) - eq + 330) / 60
-    return rise, set_
-
-
-def clock(hours):
-    total = round(hours * 60) % (24 * 60)
-    return f"{total // 60:02d}:{total % 60:02d}"
-
-
 def mix(a, b, t):
     return [round(x + (y - x) * t) for x, y in zip(a, b)]
 
@@ -118,163 +106,205 @@ def hexc(c):
     return "#%02x%02x%02x" % tuple(c)
 
 
-SKY = {
-    "night": ([8, 12, 28], [24, 32, 60]),
-    "dawn": ([44, 52, 98], [242, 150, 104]),
-    "day": ([86, 150, 214], [196, 226, 245]),
-    "dusk": ([52, 40, 92], [240, 120, 70]),
-}
+def rgb(h):
+    return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
 
 
-def sky_colors(hr, rise, set_):
-    def blend(a, b, t):
-        return mix(SKY[a][0], SKY[b][0], t), mix(SKY[a][1], SKY[b][1], t)
-
-    if hr < rise - 0.9 or hr > set_ + 1.1:
-        return SKY["night"]
-    if hr < rise + 0.9:
-        t = (hr - (rise - 0.9)) / 1.8
-        return blend("night", "dawn", t * 2) if t < 0.5 else blend("dawn", "day", (t - 0.5) * 2)
-    if hr > set_ - 0.9:
-        t = (hr - (set_ - 0.9)) / 2
-        return blend("day", "dusk", t * 2) if t < 0.5 else blend("dusk", "night", (t - 0.5) * 2)
-    return SKY["day"]
+def palette(theme):
+    c = dict(THEMES[theme])
+    c["acc"] = hexc(ACCENT)
+    c["ramp"] = [hexc(mix(rgb(c["bg"]), ACCENT, t)) for t in c["steps"]]
+    return c
 
 
-def sky(now):
-    """The sky over the Bay of Bengal at `now` (IST). The sun rises over the sea on the right
-    (east), arcs over and sets on the left; at night a crescent moon makes the same trip."""
+def level(v):
+    return 0 if v <= 0 else 1 if v <= 2 else 2 if v <= 5 else 3 if v <= 9 else 4
+
+
+def f1(n):
+    return f"{n:.1f}"
+
+
+# ---------------------------------------------------------------- header: the forward pass
+
+def forward(c):
     w, h = 860, 300
-    hz = round(h * 0.74)
-    hr = now.hour + now.minute / 60
-    rise, set_ = sun_times(now.date())
-    top, bot = sky_colors(hr, rise, set_)
-    night = hr < rise - 0.3 or hr > set_ + 0.5
-    day = (hr - rise) / (set_ - rise)
-    is_sun = -0.05 <= day <= 1.05
-    rad = h * 0.07
+    xs = [470, 590, 710, 800]
+    layers = []
+    for k, n in enumerate([4, 6, 6, 1]):
+        gap = 36 if n > 4 else 46 if n > 1 else 0
+        layers.append([(xs[k], 150 + (i - (n - 1) / 2) * gap) for i in range(n)])
+    r = rng(77)
+    starts = [6 + 22 * k for k in range(3)]  # % of the beat when each layer's pulses leave
 
-    def place(p, peak):
-        """Position along the arc for progress p (0 = east horizon, 1 = west). Over the name
-        and subtitle on the left, the arc stays below the text so it never covers it."""
-        x = w * (0.88 - 0.76 * p)
-        elev = math.sin(math.pi * min(1, max(0, p))) * hz * peak
-        clear = hz - (TEXT_BOTTOM + rad + 10)
-        cap = clear + max(0.0, min(1.0, (x - TEXT_RIGHT) / 90)) * (hz - clear)
-        return x, hz - min(elev, cap) + h * 0.02
+    edges, pulses, nodes = [], [], []
+    for k in range(3):
+        for x1, y1 in layers[k]:
+            for x2, y2 in layers[k + 1]:
+                wt = r()
+                d = f"M{x1} {f1(y1)}L{x2} {f1(y2)}"
+                edges.append(f'<path d="{d}" stroke="{c["edge"]}" stroke-width="{.5 + wt * 1.3:.2f}" opacity="{.45 + wt * .5:.2f}"/>')
+                if wt > .45:
+                    pulses.append(f'<path class="p{k}" d="{d}" pathLength="100" stroke="{c["acc"]}" stroke-width="2" '
+                                  f'stroke-linecap="round" stroke-dasharray="12 120" stroke-dashoffset="12"/>')
+    for k, layer in enumerate(layers):
+        out = k == 3
+        for i, (x, y) in enumerate(layer):
+            nodes.append(f'<circle class="n{k}" cx="{x}" cy="{f1(y)}" r="{12 if out else 7}" fill="{c["bg"]}" '
+                         f'stroke="{c["acc"] if out else c["ink"]}" stroke-width="{2 if out else 1.4}"/>')
+            if k == 0:
+                nodes.append(f'<text class="mono" x="{x - 14}" y="{f1(y + 4)}" text-anchor="end" font-size="11" '
+                             f'fill="{c["ink"]}">{INPUTS[i]}</text>')
+    ox, oy = layers[3][0]
+    drop_d = f"M{ox} {oy + 40}L{ox} {h}"
+    drop = (f'<path d="{drop_d}" stroke="{c["acc"]}" stroke-dasharray="2 4" opacity=".55"/>'
+            f'<path class="dr" d="{drop_d}" pathLength="100" stroke="{c["acc"]}" stroke-width="2" '
+            f'stroke-linecap="round" stroke-dasharray="9 200" stroke-dashoffset="9"/>')
+    body = (
+        f'<g fill="none">{"".join(edges)}{"".join(pulses)}{drop}</g>{"".join(nodes)}'
+        f'<text x="{ox}" y="{oy + 32}" text-anchor="middle" font-family="{SERIF}" font-style="italic" '
+        f'font-size="17" fill="{c["ink"]}">production</text>'
+        f'<text x="40" y="104" font-family="{SERIF}" font-size="66" fill="{c["ink"]}" letter-spacing="-.5">{escape(NAME)}</text>'
+        f'<text x="41" y="132" font-family="{SERIF}" font-style="italic" font-size="18" fill="{c["ink"]}" '
+        f'opacity=".85">{escape(SUBTITLE)}</text>'
+        f'<g class="mono" font-size="10.5" fill="{c["soft"]}"><text x="41" y="240">forward pass · 4 → 6 → 6 → 1</text>'
+        f'<text x="41" y="257">inputs: what he builds · output: where it goes</text></g>'
+    )
 
-    if is_sun:
-        bx, by = place(day, 0.78)
+    css = [SERIF_FONTS]
+    for k, s in enumerate(starts):
+        css.append(f".p{k}{{animation:p{k} {BEAT}s linear infinite}}"
+                   f"@keyframes p{k}{{0%,{s}%{{stroke-dashoffset:12}}{s + 20}%,100%{{stroke-dashoffset:-100}}}}")
+    # each layer's nodes light as its incoming pulses arrive
+    for k, a in enumerate([2] + [s + 20 for s in starts]):
+        css.append(f".n{k}{{animation:n{k} {BEAT}s linear infinite}}"
+                   f"@keyframes n{k}{{0%,{a}%{{fill:{c['bg']}}}{a + 4}%{{fill:{c['acc']}}}{a + 16}%,100%{{fill:{c['bg']}}}}}")
+    fire = starts[2] + 20
+    css.append(f".dr{{animation:dr {BEAT}s linear infinite}}"
+               f"@keyframes dr{{0%,{fire}%{{stroke-dashoffset:9}}{fire + 12}%,100%{{stroke-dashoffset:-100}}}}")
+    css.append(REDUCED)
+    label = f"{NAME}, {SUBTITLE}. A small neural network: agents, retrieval, speech and vision flow through to production."
+    return svg(w, h, label, body, "".join(css))
+
+
+# ---------------------------------------------------------------- links
+
+# One row of three images (42% + 14% + 42% of the README width), so they scale together and
+# never wrap. Label widths are measured from the embedded italic font at 21px.
+HZ_SIDE, HZ_MID, HZ_H, HZ_GAP = 361, 120, 40, 16
+HZ_WIDTH = {"Portfolio": 66.2, "LinkedIn": 68.5, "Email": 46.2}
+HZ_LINKS = [("portfolio", "Portfolio", "left"), ("linkedin", "LinkedIn", "mid"), ("email", "Email", "right")]
+# Where the header's output line comes down, inside the right-hand image: x = 800 of 860 in
+# the header, with the row centred (1% margins) so the right image starts at 57%.
+HZ_DROP_X = round((800 / 860 - 0.57) / 0.42 * HZ_SIDE)
+
+
+def horizon_link(c, label, part):
+    """A serif link on a teal hairline, with a node dot on either side of each label."""
+    y = 26
+    text = f'font-family="{SERIF}" font-style="italic" font-size="21" fill="{c["ink"]}"'
+    lw = HZ_WIDTH[label]
+
+    def node(x):
+        return f'<circle cx="{f1(x)}" cy="{y - 6}" r="3.5" fill="{c["bg"]}" stroke="{c["acc"]}" stroke-width="1.5"/>'
+
+    def rule(x0, x1, fill, extra=""):
+        return f'<rect x="{f1(x0)}" y="{y - 6.5}" width="{f1(x1 - x0)}" height="1" fill="{fill}"{extra}/>'
+
+    css = SERIF_ITALIC
+    if part == "mid":
+        w = HZ_MID
+        a, b = (w - lw) / 2 - 10, (w + lw) / 2 + 10
+        body = (rule(0, a - 4, c["acc"], ' opacity=".55"') + rule(b + 4, w, c["acc"], ' opacity=".55"')
+                + node(a) + node(b) + f'<text x="{w / 2}" y="{y}" text-anchor="middle" {text}>{escape(label)}</text>')
     else:
-        bx, by = place(((hr - set_ + 24) % 24) / (24 - (set_ - rise)), 0.7)
-    light = not night and 0.08 < day < 0.92
-    text = "#102030" if light else "#f7f2e8"
+        w = HZ_SIDE
+        if part == "left":
+            x0, x1, tx, anchor, fade = 0, w - 8 - lw - HZ_GAP, w - 8, "end", ("0", ".55")
+            nx = x1 + 4
+        else:
+            x0, x1, tx, anchor, fade = 8 + lw + HZ_GAP, w, 8, "start", (".55", "0")
+            nx = x0 - 4
+        body = (f'<defs><linearGradient id="f" x1="0" x2="1"><stop offset="0" stop-color="{c["acc"]}" stop-opacity="{fade[0]}"/>'
+                f'<stop offset="1" stop-color="{c["acc"]}" stop-opacity="{fade[1]}"/></linearGradient></defs>'
+                + rule(x0, x1, "url(#f)") + node(nx)
+                + f'<text x="{f1(tx)}" y="{y}" text-anchor="{anchor}" {text}>{escape(label)}</text>')
+        if part == "right":
+            # where the header's output line lands; it lights on the beat as the pulse arrives
+            body += (f'<path d="M{HZ_DROP_X} 0V{y - 10}" stroke="{c["acc"]}" stroke-dasharray="2 4" opacity=".55"/>'
+                     f'<circle class="hit" cx="{HZ_DROP_X}" cy="{y - 6}" r="4.5" fill="{c["acc"]}" opacity=".35"/>')
+            css += (f".hit{{animation:hit {BEAT}s linear infinite}}"
+                    f"@keyframes hit{{0%,80%{{opacity:.35}}82%{{opacity:1}}95%,100%{{opacity:.35}}}}" + REDUCED)
+    return svg(w, HZ_H, label, body, css)
 
-    parts = [
-        "<defs>",
-        f'<clipPath id="r"><rect width="{w}" height="{h}" rx="10"/></clipPath>',
-        f'<linearGradient id="air" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{hexc(top)}"/>'
-        f'<stop offset="1" stop-color="{hexc(bot)}"/></linearGradient>',
-        f'<linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{hexc(mix(bot, [10, 30, 50], .55))}"/>'
-        f'<stop offset="1" stop-color="{hexc(mix(top, [5, 15, 30], .6))}"/></linearGradient>',
-    ]
-    low = max(0, 1 - abs(day) / 0.12) + max(0, 1 - abs(day - 1) / 0.12)
-    glow = "#ffbe78" if low else "#fff0c8"
-    parts.append(f'<radialGradient id="glow"><stop offset="0" stop-color="{glow}" stop-opacity=".85"/>'
-                 f'<stop offset="1" stop-color="{glow}" stop-opacity="0"/></radialGradient>')
-    parts.append(f'<mask id="moon"><circle cx="{bx:.1f}" cy="{by:.1f}" r="{rad * .8:.1f}" fill="#fff"/>'
-                 f'<circle cx="{bx + rad * .35:.1f}" cy="{by - rad * .2:.1f}" r="{rad * .7:.1f}" fill="#000"/></mask>')
-    parts.append("</defs>")
-    parts.append('<g clip-path="url(#r)">')
-    parts.append(f'<rect width="{w}" height="{hz}" fill="url(#air)"/>')
 
-    if night:
-        r = rng(42)
-        stars = []
-        for i in range(150):
-            op, x, y, big = 0.3 + r() * 0.7, r() * w, r() * hz * 0.95, r() < 0.1
-            s = 2 if big else 1
-            cls = ' class="tw"' if i % 11 == 0 else ""
-            delay = f' style="animation-delay:{(i % 7) * .6:.1f}s"' if cls else ""
-            stars.append(f'<rect{cls}{delay} x="{x:.1f}" y="{y:.1f}" width="{s}" height="{s}" fill="#fff" opacity="{op:.2f}"/>')
-        parts.append("".join(stars))
+# ---------------------------------------------------------------- bottom: the city
 
-    if is_sun:
-        parts.append(f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="{rad * 5:.1f}" fill="url(#glow)"/>')
-        parts.append(f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="{rad:.1f}" fill="{"#ffb070" if low else "#fff4d6"}"/>')
-    else:
-        parts.append(f'<rect width="{w}" height="{h}" fill="#f2efe2" mask="url(#moon)"/>')
+def city(c, days):
+    w, h = 860, 330
+    total = sum(days)
+    peak_week = max(sum(days[i:i + 7]) for i in range(0, len(days), 7))
+    peak_day = max(days)
+    U, V = (8, 1.25), (-4.6, 5)  # one week along the street, one day across it
+    UV = (U[0] + V[0], U[1] + V[1])
+    O = (0, 0)
+    ox, oy = 400 + 7 * 4.6, 186
+    hk = min(4.2, 120 / peak_day) if peak_day else 4.2  # the tallest tower stays inside the image
+    r = rng(303)
 
-    parts.append(f'<rect y="{hz}" width="{w}" height="{h - hz}" fill="url(#sea)"/>')
-    r2 = rng(7)
-    waves = []
-    for _ in range(60):
-        x, y, ln = r2() * w, hz + 3 + r2() * (h - hz), 8 + r2() * 30
-        waves.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{ln:.1f}" height="1" fill="#fff" opacity=".18"/>')
-    parts.append("".join(waves))
-    shine = "#ffdcaa" if is_sun else "#f0f0e6"
-    shine_op = ".35" if is_sun else ".18"
-    spread = max(0.2, 1 - abs(by - hz) / hz)
-    glints = []
-    for i in range(14):
-        ww = (24 + i * 3) * spread
-        glints.append(f'<rect class="gl" style="animation-delay:{i * .25:.2f}s" x="{bx - ww / 2:.1f}" '
-                      f'y="{hz + 4 + i * (h - hz) / 15:.1f}" width="{ww:.1f}" height="1.5" fill="{shine}" opacity="{shine_op}"/>')
-    parts.append("".join(glints))
-    parts.append("</g>")
+    def shade(col, k):
+        return hexc([round(v * k) for v in rgb(col)])
 
-    parts.append(f'<text x="43" y="97" font-family="{SERIF}" font-size="64" fill="{text}" letter-spacing="-.5">{escape(NAME)}</text>')
-    parts.append(f'<text x="44" y="126" font-family="{SERIF}" font-style="italic" font-size="19" fill="{text}" '
-                 f'opacity=".88">{escape(SUBTITLE)}</text>')
-    meta1 = f"{LAT:.2f}°N {LON:.2f}°E · sunrise {clock(rise)} · sunset {clock(set_)}"
-    meta2 = f"drawn {clock(hr)} IST · redrawn hourly"
-    parts.append(f'<g class="mono" font-size="11" fill="#f7f2e8" opacity=".82" text-anchor="end">'
-                 f'<text x="830" y="262">{meta1}</text><text x="830" y="279">{meta2}</text></g>')
+    def face(x, y, corners):
+        return " ".join(f"{f1(x + px)},{f1(y + py - lift)}" for (px, py), lift in corners)
 
+    cells = sorted(((i // 7, i % 7, v) for i, v in enumerate(days)), key=lambda t: (t[0] + t[1], t[1]))
+    peak_index = days.index(peak_day) if peak_day else -1
+    out, peak_at = [], None
+    for wk, d, v in cells:
+        x, y = ox + wk * U[0] + d * V[0], oy + wk * U[1] + d * V[1]
+        if not v:
+            out.append(f'<polygon points="{face(x, y, [(p, 0) for p in (O, U, UV, V)])}" fill="{c["empty"]}" '
+                       f'stroke="{c["bg"]}" stroke-width=".6"/>')
+            continue
+        hgt = v * hk
+        col = c["ramp"][min(3, level(v) - 1)]
+        if wk * 7 + d == peak_index:
+            peak_at = (x + UV[0] / 2, y + UV[1] / 2 - hgt)
+        top = face(x, y, [(p, hgt) for p in (O, U, UV, V)])
+        tower = (f'<polygon points="{face(x, y, [(V, 0), (UV, 0), (UV, hgt), (V, hgt)])}" fill="{shade(col, .82)}"/>'
+                 f'<polygon points="{face(x, y, [(U, 0), (UV, 0), (UV, hgt), (U, hgt)])}" fill="{shade(col, .66)}"/>'
+                 f'<polygon points="{top}" fill="{col}"/>')
+        if r() < .16:  # a few towers light on each beat, as if the header's pulse just arrived
+            tower += f'<polygon class="fl" style="animation-delay:{-r() * BEAT:.2f}s" points="{top}" fill="{HOT}" opacity="0"/>'
+        delay = 0.56 + wk / 52 * 5.6  # the city rises week by week, from the back
+        out.append(f'<g class="tw" style="transform-origin:{f1(x)}px {f1(y + UV[1])}px;animation-delay:{delay:.2f}s">{tower}</g>')
+
+    mark = ""
+    if peak_at:
+        px, py = peak_at
+        mark = (f'<g class="pk"><path d="M{f1(px)} {f1(py - 4)}V{f1(py - 34)}" stroke="{c["acc"]}"/>'
+                f'<circle cx="{f1(px)}" cy="{f1(py - 40)}" r="5" fill="{c["bg"]}" stroke="{c["acc"]}" stroke-width="1.6"/>'
+                f'<text x="{f1(px + 11)}" y="{f1(py - 36)}" font-family="{SERIF}" font-style="italic" font-size="16" '
+                f'fill="{c["ink"]}">busiest day</text></g>')
+    body = (
+        "".join(out) + mark
+        + f'<text x="40" y="104" font-family="{SERIF}" font-size="60" fill="{c["ink"]}" letter-spacing="-.5">{escape(CITY_LINE)}</text>'
+        + f'<text x="41" y="132" font-family="{SERIF}" font-style="italic" font-size="18" fill="{c["ink"]}" '
+          f'opacity=".85">{escape(CITY_SUB)}</text>'
+        + f'<g class="mono" font-size="10.5" fill="{c["soft"]}"><text x="41" y="240">one tower per day · height = commits</text>'
+          f'<text x="41" y="257">{total} commits in 52 weeks · busiest week {peak_week}</text></g>'
+    )
     css = (SERIF_FONTS
-           + ".tw{animation:tw 4s ease-in-out infinite}@keyframes tw{50%{opacity:.15}}"
-           + ".gl{animation:gl 3s ease-in-out infinite}@keyframes gl{50%{opacity:.08}}" + REDUCED)
-    label = f"{NAME}, {SUBTITLE}. The sky over {CITY} at {clock(hr)} IST."
-    return svg(w, h, label, "".join(parts), css)
+           + ".tw{animation:rise .9s cubic-bezier(.2,.8,.3,1) both}@keyframes rise{from{transform:scaleY(.02)}}"
+           + f".fl{{animation:fl {BEAT}s linear infinite}}@keyframes fl{{0%,100%{{opacity:0}}2%{{opacity:1}}8%{{opacity:0}}}}"
+           + ".pk{animation:pk .6s 6.2s both}@keyframes pk{from{opacity:0}}" + REDUCED)
+    label = (f"{CITY_LINE} The last 52 weeks of commits as an isometric city, one tower per day: "
+             f"{total} commits, {peak_week} in the busiest week.")
+    return svg(w, h, label, body, css)
 
 
-def smooth(weeks):
-    out = []
-    for i in range(len(weeks)):
-        total = weight = 0
-        for k in range(-3, 4):
-            wt = 4 - abs(k)
-            total += weeks[(i + k) % len(weeks)] * wt
-            weight += wt
-        out.append(total / weight)
-    return out
-
-
-def rings(weeks, cx, cy, radius, seed, layers=40, points=150):
-    """One closed curve per layer. Each curve swells where the year was busiest (52 weeks
-    around the circle, clockwise from the top) plus a small wobble from the day's seed."""
-    sm = smooth(weeks)
-    peak = max(sm) or 1
-    r = rng(seed)
-    phase = [r() * math.pi * 2 for _ in range(6)]
-    freq = [f + int(r() * 3) for f in (2, 3, 5, 7, 9, 11)]
-    curves = []
-    for j in range(layers):
-        t = j / (layers - 1)
-        pts = []
-        for n in range(points):
-            a = n / points * math.pi * 2
-            wi = a / (math.pi * 2) * 52
-            i0 = int(wi) % 52
-            f = wi - int(wi)
-            v = (sm[i0] * (1 - f) + sm[(i0 + 1) % 52] * f) / peak
-            wobble = sum(math.sin(a * freq[q] + phase[q] + t * (q + 1) * 1.3) / (q + 2) for q in range(6))
-            rad = radius * (0.16 + 0.5 * t) + radius * 0.34 * v * t ** 1.4 + radius * 0.03 * wobble * t
-            pts.append((cx + math.cos(a - math.pi / 2) * rad, cy + math.sin(a - math.pi / 2) * rad))
-        d = "M" + "L".join(f"{x:.1f},{y:.1f}" for x, y in pts) + "Z"
-        curves.append((j, t, d))
-    return curves
-
+# ---------------------------------------------------------------- data
 
 def first_week(now):
     """Start (Sunday, 00:00 UTC) of the oldest of the 52 weeks counted."""
@@ -282,69 +312,12 @@ def first_week(now):
     return (now - timedelta(days=(now.weekday() + 1) % 7, weeks=51)).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def daily_print(c, weeks, now):
-    w, h = 860, 548
-    cx, cy, radius = w / 2, 244, 180
-    doy = now.timetuple().tm_yday
-    total = sum(weeks)
-    paths = []
-    for j, t, d in rings(weeks, cx, cy, radius, doy * 7919 + now.year):
-        hot = j % 9 == 4
-        color = c["accent"] if hot else c["ink"]
-        op = 0.95 if hot else 0.5 * (0.4 + 0.6 * t)
-        width = 1.3 if hot else 0.8
-        paths.append(f'<path class="rg" style="animation-delay:{j * .03:.2f}s;--o:{op:.2f}" d="{d}" fill="none" '
-                     f'stroke="{color}" stroke-width="{width}" stroke-linejoin="round" opacity="{op:.2f}"/>')
-    date = f"{now.day} {now.strftime('%b').upper()} {now.year}"
-    body = (
-        f'<rect x=".5" y=".5" width="{w - 1}" height="{h - 1}" rx="10" fill="{c["paper"]}" stroke="{c["border"]}"/>'
-        + "".join(paths)
-        + f'<text x="{w / 2}" y="482" text-anchor="middle" font-family="{SERIF}" font-style="italic" font-size="26" '
-          f'fill="{c["ink"]}">{escape(PRINT_LINE)}</text>'
-        + f'<text class="mono" x="{w / 2}" y="512" text-anchor="middle" font-size="11" letter-spacing=".5" fill="{c["muted"]}">'
-          f'{total} COMMITS · BUSIEST WEEK {max(weeks)} · DRAWN {date}</text>'
-    )
-    css = SERIF_FONTS + ".rg{animation:rg .9s ease-out both}@keyframes rg{from{opacity:0}to{opacity:var(--o)}}" + REDUCED
-    label = (f"{PRINT_LINE} Concentric rings shaped by {total} commits over the last 52 weeks, "
-             f"{max(weeks)} in the busiest week. Redrawn daily.")
-    return svg(w, h, label, body, css)
-
-
-# Horizon-rule links: one row of three images (42% + 14% + 42% of the README width), so they
-# scale together and never wrap. Label widths are measured from the embedded italic font at 21px.
-HZ_SIDE, HZ_MID, HZ_H, HZ_GAP = 361, 120, 40, 16
-HZ_WIDTH = {"Portfolio": 66.2, "LinkedIn": 68.5, "Email": 46.2}
-HZ_LINKS = [("portfolio", "Portfolio", "left"), ("linkedin", "LinkedIn", "mid"), ("email", "Email", "right")]
-SERIF_ITALIC = font_face("Instrument Serif", "InstrumentSerif-Italic.woff", "italic")
-
-
-def horizon_link(c, label, part):
-    """A serif link on a hairline horizon. The left and right pieces carry the line, which fades
-    out toward the outer edge; the middle piece is just the label."""
-    y = 26
-    text = f'font-family="{SERIF}" font-style="italic" font-size="21" fill="{c["ink"]}"'
-    if part == "mid":
-        w = HZ_MID
-        body = f'<text x="{w / 2}" y="{y}" text-anchor="middle" {text}>{escape(label)}</text>'
-    else:
-        w = HZ_SIDE
-        if part == "left":
-            x0, x1, tx, anchor, fade = 0, w - 8 - HZ_WIDTH[label] - HZ_GAP, w - 8, "end", ("0", "1")
-        else:
-            x0, x1, tx, anchor, fade = 8 + HZ_WIDTH[label] + HZ_GAP, w, 8, "start", ("1", "0")
-        body = (f'<defs><linearGradient id="f" x1="0" x2="1"><stop offset="0" stop-color="{c["border"]}" stop-opacity="{fade[0]}"/>'
-                f'<stop offset="1" stop-color="{c["border"]}" stop-opacity="{fade[1]}"/></linearGradient></defs>'
-                f'<rect x="{x0:.1f}" y="{y - 6.5}" width="{x1 - x0:.1f}" height="1" fill="url(#f)"/>'
-                f'<text x="{tx:.1f}" y="{y}" text-anchor="{anchor}" {text}>{escape(label)}</text>')
-    return svg(w, HZ_H, label, body, SERIF_ITALIC)
-
-
-def collect_stats():
-    """The user's own commits per week on each default branch over the last 52 weeks
-    (weeks start Sunday, UTC), across their public, non-fork repositories."""
+def collect_days():
+    """The user's own commits per day on each default branch over the last 52 weeks (364 days,
+    weeks starting Sunday, UTC), across their public, non-fork repositories."""
     first = first_week(datetime.now(timezone.utc))
     since = first.strftime("%Y-%m-%dT%H:%M:%SZ")
-    weeks = [0] * 52
+    days = [0] * 364
 
     repos = [r for r in api(f"/users/{USER}/repos?type=owner&per_page=100") or [] if not r["fork"]]
     for repo in repos:
@@ -354,26 +327,29 @@ def collect_stats():
             commits = api(f"/repos/{repo['full_name']}/commits?author={USER}&since={since}&per_page=100&page={page}")
             for item in commits:
                 date = datetime.fromisoformat(item["commit"]["author"]["date"].replace("Z", "+00:00"))
-                index = (date - first).days // 7
-                if 0 <= index < 52:
-                    weeks[index] += 1
+                index = (date - first).days
+                if 0 <= index < 364:
+                    days[index] += 1
             if len(commits) < 100:
                 break
-    return weeks
+    return days
+
+
+def render(days, out_dir):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for theme in THEMES:
+        c = palette(theme)
+        suffix = "" if theme == "light" else "-dark"
+        (out_dir / f"forward{suffix}.svg").write_text(forward(c))
+        (out_dir / f"city{suffix}.svg").write_text(city(c, days))
+        for slug, label, part in HZ_LINKS:
+            (out_dir / f"hz-{slug}{suffix}.svg").write_text(horizon_link(c, label, part))
 
 
 def main():
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(IST)
-    weeks = collect_stats()
-
-    (OUT_DIR / "sky.svg").write_text(sky(now))
-    for theme, c in THEMES.items():
-        suffix = "" if theme == "light" else "-dark"
-        (OUT_DIR / f"print{suffix}.svg").write_text(daily_print(c, weeks, now))
-        for slug, label, part in HZ_LINKS:
-            (OUT_DIR / f"hz-{slug}{suffix}.svg").write_text(horizon_link(c, label, part))
-    print(f"{sum(weeks)} commits in the last 52 weeks; sky drawn at {now:%H:%M} IST")
+    days = collect_days()
+    render(days, OUT_DIR)
+    print(f"{sum(days)} commits in the last 52 weeks; drawn {datetime.now(IST):%d %b %Y %H:%M} IST")
 
 
 if __name__ == "__main__":
