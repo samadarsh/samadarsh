@@ -5,12 +5,13 @@
   through it layer by layer, on a 5-second beat.
 - hz-*.svg: the Portfolio, LinkedIn and Email links on a teal hairline with node dots, like
   one more layer of the network.
-- city.svg: "Still building." The last 52 weeks of commits as an isometric city, one tower
-  per day, height set by that day's commits. Towers rise once, then a few light up on each
+- city.svg: "Still building." The last 52 weeks of GitHub contributions as an isometric city,
+  one tower per day, height set by that day's contributions (from the profile's contribution
+  calendar, with a commit count as a fallback). Towers rise once, then a few light up on each
   beat, as if the pulse from the header just arrived.
 
 All three share one teal, mixed into GitHub's own page colour for each theme, so the profile
-reads as one page. Stats come from the GitHub REST API. Only the standard library is used.
+reads as one page. Stats come from the GitHub API. Only the standard library is used.
 """
 
 import base64
@@ -34,6 +35,7 @@ SUBTITLE = "AI Engineer, from research to production"
 INPUTS = ["agents", "retrieval", "speech", "vision"]
 CITY_LINE = "Still building."
 CITY_SUB = "brick by brick, and counting"
+TOWER_MIN, TOWER_MAX = 12, 120  # px: a one-contribution day, and the busiest day
 IST = timezone(timedelta(hours=5, minutes=30))
 
 # One accent for both themes. Each theme mixes it into GitHub's page colour, so the busiest
@@ -248,7 +250,10 @@ def city(c, days):
     UV = (U[0] + V[0], U[1] + V[1])
     O = (0, 0)
     ox, oy = 400 + 7 * 4.6, 186
-    hk = min(4.2, 120 / peak_day) if peak_day else 4.2  # the tallest tower stays inside the image
+    # Square-root scale with a visible floor: a day with one or two contributions still reads as
+    # a tower, and the busiest day stays inside the image.
+    def tower_height(v):
+        return TOWER_MIN + (TOWER_MAX - TOWER_MIN) * (v / peak_day) ** 0.5 if peak_day else TOWER_MIN
     r = rng(303)
 
     def shade(col, k):
@@ -265,7 +270,7 @@ def city(c, days):
             out.append(f'<polygon points="{face(x, y, [(p, 0) for p in (O, U, UV, V)])}" fill="{c["empty"]}" '
                        f'stroke="{c["bg"]}" stroke-width=".6"/>')
             continue
-        hgt = v * hk
+        hgt = tower_height(v)
         col = c["ramp"][min(3, level(v) - 1)]
         top = face(x, y, [(p, hgt) for p in (O, U, UV, V)])
         tower = (f'<polygon points="{face(x, y, [(V, 0), (UV, 0), (UV, hgt), (V, hgt)])}" fill="{shade(col, .82)}"/>'
@@ -273,7 +278,7 @@ def city(c, days):
                  f'<polygon points="{top}" fill="{col}"/>')
         if r() < .16:  # a few towers light on each beat, as if the header's pulse just arrived
             tower += f'<polygon class="fl" style="animation-delay:{-r() * BEAT:.2f}s" points="{top}" fill="{HOT}" opacity="0"/>'
-        delay = 0.56 + wk / 52 * 5.6  # the city rises week by week, from the back
+        delay = 0.1 + wk / 52 * 0.8  # the city rises week by week, from the back, in about 1.5s
         out.append(f'<g class="tw" style="transform-origin:{f1(x)}px {f1(y + UV[1])}px;animation-delay:{delay:.2f}s">{tower}</g>')
 
     body = (
@@ -281,14 +286,14 @@ def city(c, days):
         + f'<text x="40" y="104" font-family="{SERIF}" font-size="60" fill="{c["ink"]}" letter-spacing="-.5">{escape(CITY_LINE)}</text>'
         + f'<text x="41" y="136" font-family="{SERIF}" font-style="italic" font-size="21" fill="{c["ink"]}" '
           f'opacity=".85">{escape(CITY_SUB)}</text>'
-        + f'<g class="mono" font-size="14" fill="{c["soft"]}"><text x="41" y="176">{total} commits in 52 weeks · busiest week {peak_week}</text></g>'
+        + f'<g class="mono" font-size="14" fill="{c["soft"]}"><text x="41" y="176">{total} contributions · busiest week {peak_week}</text></g>'
     )
     css = (SERIF_FONTS
-           + ".tw{animation:rise .9s cubic-bezier(.2,.8,.3,1) both}@keyframes rise{from{transform:scaleY(.02)}}"
+           + ".tw{animation:rise .6s cubic-bezier(.2,.8,.3,1) both}@keyframes rise{from{transform:scaleY(.02)}}"
            + f".fl{{animation:fl {BEAT}s linear infinite}}@keyframes fl{{0%,100%{{opacity:0}}2%{{opacity:1}}8%{{opacity:0}}}}"
            + REDUCED)
-    label = (f"{CITY_LINE} The last 52 weeks of commits as an isometric city, one tower per day: "
-             f"{total} commits, {peak_week} in the busiest week.")
+    label = (f"{CITY_LINE} The last 52 weeks of GitHub contributions as an isometric city, one tower per day: "
+             f"{total} contributions, {peak_week} in the busiest week.")
     return svg(w, h, label, body, css)
 
 
@@ -309,6 +314,41 @@ def paged(path, limit=10):
         if len(batch) < 100:
             break
     return items
+
+
+CALENDAR_QUERY = """
+query($login: String!, $from: DateTime!, $to: DateTime!) {
+  user(login: $login) {
+    contributionsCollection(from: $from, to: $to) {
+      contributionCalendar { weeks { contributionDays { date contributionCount } } }
+    }
+  }
+}"""
+
+
+def calendar_days():
+    """Contributions per day from the user's GitHub contribution calendar: the same numbers as
+    the green squares on their profile (commits, pull requests, issues and reviews, plus private
+    contributions when the profile shows them)."""
+    first = first_week(datetime.now(timezone.utc))
+    variables = {"login": USER, "from": first.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                 "to": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    req = urllib.request.Request("https://api.github.com/graphql", method="POST",
+                                 data=json.dumps({"query": CALENDAR_QUERY, "variables": variables}).encode())
+    req.add_header("Authorization", f"Bearer {TOKEN}")
+    req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.load(resp)
+    if data.get("errors") or not (data.get("data") or {}).get("user"):
+        raise RuntimeError(f"contribution calendar unavailable: {data.get('errors')}")
+    days = [0] * 364
+    weeks = data["data"]["user"]["contributionsCollection"]["contributionCalendar"]["weeks"]
+    for week in weeks:
+        for day in week["contributionDays"]:
+            index = (datetime.fromisoformat(day["date"]).date() - first.date()).days
+            if 0 <= index < 364:
+                days[index] = day["contributionCount"]
+    return days
 
 
 def collect_days():
@@ -347,9 +387,14 @@ def render(days, out_dir):
 
 
 def main():
-    days = collect_days()
+    try:
+        days, source = calendar_days(), "contribution calendar"
+    except (urllib.error.URLError, RuntimeError, KeyError) as err:
+        print(f"Falling back to counting commits: {err}")
+        days, source = collect_days(), "commits"
     render(days, OUT_DIR)
-    print(f"{sum(days)} commits in the last 52 weeks; drawn {datetime.now(IST):%d %b %Y %H:%M} IST")
+    print(f"{sum(days)} contributions in the last 52 weeks (from the {source}); "
+          f"drawn {datetime.now(IST):%d %b %Y %H:%M} IST")
 
 
 if __name__ == "__main__":
